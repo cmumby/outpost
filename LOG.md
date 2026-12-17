@@ -11,7 +11,7 @@ packaged app store for AppImages, following the phases in [CLAUDE.md](CLAUDE.md)
 | 2. Index repo | Done, live at https://cmumby.github.io/outpost-index/index.json |
 | 3. Store UI | Done, committed |
 | 4. Updates | Done, committed |
-| 5. Ship it | Done. Releases at https://github.com/cmumby/outpost/releases (latest v0.7.1) |
+| 5. Ship it | Done. Releases at https://github.com/cmumby/outpost/releases (latest v0.7.2) |
 
 **Tested on this machine:** the AppImage's layout after the theme fix, the
 welcome screen, and **Move**, which put Outpost at `~/Applications/Outpost.AppImage`.
@@ -266,3 +266,10 @@ built-in TLS), `gio-unix` (needed to launch apps through their desktop entry),
   own ID (`com.tmog.taskmanager.desktop`), and existing ones are renamed once at
   startup. A name that belongs to something else (a system-wide app, or another
   launcher entry) is never taken; those keep the `outpost-` name.
+
+### v0.7.2: Less memory for icons
+- Icons were kept in memory at full size (up to 1024 px, about 4 MB each) for
+  the whole session, so browsing pushed Outpost towards half a gigabyte. Icons
+  are now kept at 256 px at most (still sharp on 2× screens; drawn at the same
+  sizes as before), decoded in the background, and at most 500 stay in memory,
+  the one unused longest making way (it reloads from the disk cache).

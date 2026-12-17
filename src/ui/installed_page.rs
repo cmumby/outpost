@@ -336,7 +336,7 @@ fn found_row(store: &Rc<Store>, file: &Path) -> adw::ActionRow {
             glib::spawn_future_local(async move {
                 let found = gio::spawn_blocking(move || install::preview(&paths, &file)).await.ok().flatten();
                 let preview = found.map(|(name, icon)| {
-                    let texture = icon.and_then(|bytes| gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok());
+                    let texture = icon.and_then(|bytes| icons::icon_texture(&bytes));
                     (name, texture)
                 });
                 show(&preview);
