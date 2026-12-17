@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 1;
 
 /// One app Outpost has installed, as recorded in `installed.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

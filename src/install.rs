@@ -168,12 +168,86 @@ fn add_to_launcher(
         // No icon, or one we don't recognise: use a generic one.
         _ => (None, "application-x-executable".to_string()),
     };
-    let desktop_path = paths.desktop_entries.join(format!("outpost-{id}.desktop"));
+    let desktop_path = launcher_entry_path(paths, &meta.desktop_stem, id, appimage, &system_entry_dirs());
     let launcher_entry = desktop::rewrite(&meta.desktop, appimage, &icon_value, id, &meta.desktop_stem);
     fs::write(&desktop_path, launcher_entry)
         .map_err(|e| format!("could not write {}: {e}", desktop_path.display()))?;
     refresh_launcher(paths);
     Ok((icon_path, desktop_path))
+}
+
+/// Where an app's launcher entry goes. It's named after the app's own desktop file
+/// (its app ID, like `com.tmog.taskmanager.desktop`), because Wayland desktops match
+/// a running window to its launcher entry, and so its dock icon, by that name.
+/// When the name belongs to something else, the entry is called
+/// `outpost-<id>.desktop` instead, so Outpost never overwrites or hides it.
+fn launcher_entry_path(paths: &Paths, stem: &str, id: &str, appimage: &Path, system_dirs: &[PathBuf]) -> PathBuf {
+    let fallback = paths.desktop_entries.join(format!("outpost-{id}.desktop"));
+    // Desktop file names are app IDs: letters, digits, dots, dashes and underscores.
+    let usable = !stem.is_empty()
+        && !stem.starts_with(['.', '-'])
+        && !stem.starts_with("outpost-")
+        && stem.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !usable {
+        return fallback;
+    }
+    let file_name = format!("{stem}.desktop");
+    // A system-wide app with the same name (from a package, say) would be hidden.
+    if system_dirs.iter().any(|dir| dir.join(&file_name).exists()) {
+        return fallback;
+    }
+    let path = paths.desktop_entries.join(&file_name);
+    match fs::read_to_string(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => path,
+        // Outpost's own entry for this app, or one the app wrote for this same copy
+        // (some apps add themselves to the launcher), can be replaced.
+        Ok(entry)
+            if desktop::get(&entry, "X-Outpost-Id").as_deref() == Some(id)
+                || desktop::get(&entry, "Exec").is_some_and(|exec| exec.contains(&*appimage.to_string_lossy())) =>
+        {
+            path
+        }
+        _ => fallback,
+    }
+}
+
+/// The folders system-wide launcher entries live in (`$XDG_DATA_DIRS`).
+fn system_entry_dirs() -> Vec<PathBuf> {
+    let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|dirs| !dirs.is_empty());
+    dirs.as_deref()
+        .unwrap_or("/usr/local/share:/usr/share")
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join("applications"))
+        .collect()
+}
+
+/// Earlier versions called every launcher entry `outpost-<id>.desktop`, which kept
+/// some apps' windows from finding their dock icon. This renames those entries
+/// after the app's ID, where that name is free. Returns how many were renamed.
+pub fn rename_launcher_entries(paths: &Paths) -> usize {
+    let _lock = lock_state();
+    let Ok(mut state) = InstalledState::load(&paths.installed_json()) else { return 0 };
+    let system_dirs = system_entry_dirs();
+    let mut renamed = 0;
+    for app in &mut state.apps {
+        let old_style = app.desktop_path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("outpost-"));
+        if !old_style || !app.desktop_path.exists() {
+            continue;
+        }
+        // The app's original desktop file name wasn't recorded; the id is that name
+        // in lowercase. The entry's StartupWMClass stays, so anything that matched
+        // before still does. Its next update uses the exact name.
+        let new = launcher_entry_path(paths, &app.id, &app.id, &app.appimage_path, &system_dirs);
+        if new != app.desktop_path && fs::rename(&app.desktop_path, &new).is_ok() {
+            app.desktop_path = new;
+            renamed += 1;
+        }
+    }
+    if renamed > 0 && state.save(&paths.installed_json()).is_ok() {
+        refresh_launcher(paths);
+    }
+    renamed
 }
 
 /// AppImages in the apps folder that Outpost didn't install, such as ones copied
@@ -550,6 +624,65 @@ mod tests {
         assert!(is_runnable(&zed));
         // Only permissions are added, never taken away.
         assert_eq!(fs::metadata(&zed).unwrap().permissions().mode() & 0o777, 0o755);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn names_launcher_entries_after_the_app_id() {
+        let dir = std::env::temp_dir().join(format!("outpost-test-entries-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = Paths {
+            applications: dir.join("apps"),
+            desktop_entries: dir.join("entries"),
+            icons: dir.join("icons"),
+            data: dir.join("data"),
+            cache: dir.join("cache"),
+        };
+        let system = dir.join("system");
+        fs::create_dir_all(&paths.desktop_entries).unwrap();
+        fs::create_dir_all(&system).unwrap();
+        fs::create_dir_all(&paths.data).unwrap();
+        let entries = &paths.desktop_entries;
+        let tmog = paths.applications.join("TaskManagerOG.AppImage");
+        let name = |stem: &str, id: &str| launcher_entry_path(&paths, stem, id, &tmog, std::slice::from_ref(&system));
+
+        // Named after the app's own desktop file, case and all, so docks match it.
+        assert_eq!(name("com.tmog.TaskManager", "com.tmog.taskmanager"), entries.join("com.tmog.TaskManager.desktop"));
+
+        // An entry the app wrote for this same copy, or Outpost's own, is replaced.
+        fs::write(entries.join("tmog.desktop"), format!("[Desktop Entry]\nExec=\"{}\" %F\n", tmog.display())).unwrap();
+        assert_eq!(name("tmog", "tmog"), entries.join("tmog.desktop"));
+        fs::write(entries.join("mine.desktop"), "[Desktop Entry]\nX-Outpost-Id=mine\nExec=/elsewhere\n").unwrap();
+        assert_eq!(name("mine", "mine"), entries.join("mine.desktop"));
+
+        // Anyone else's entry, here or system-wide, is left alone.
+        fs::write(entries.join("other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n").unwrap();
+        assert_eq!(name("other", "other"), entries.join("outpost-other.desktop"));
+        fs::write(system.join("pkg.desktop"), "[Desktop Entry]\nExec=/usr/bin/pkg\n").unwrap();
+        assert_eq!(name("pkg", "pkg"), entries.join("outpost-pkg.desktop"));
+        assert_eq!(name("../sneaky", "sneaky"), entries.join("outpost-sneaky.desktop"));
+        assert_eq!(name("LM Studio", "lm-studio"), entries.join("outpost-lm-studio.desktop"));
+
+        // Entries from earlier versions get renamed once.
+        let old = entries.join("outpost-com.tmog.taskmanager.desktop");
+        fs::write(&old, "[Desktop Entry]\nX-Outpost-Id=com.tmog.taskmanager\nStartupWMClass=Task Manager TMOG\n").unwrap();
+        let app = InstalledApp {
+            id: "com.tmog.taskmanager".into(),
+            name: "TMOG".into(),
+            version: None,
+            appimage_path: tmog.clone(),
+            desktop_path: old.clone(),
+            icon_path: None,
+            installed_at: 0,
+            source: String::new(),
+            index_id: None,
+        };
+        InstalledState { schema_version: crate::state::SCHEMA_VERSION, apps: vec![app] }.save(&paths.installed_json()).unwrap();
+        assert_eq!(rename_launcher_entries(&paths), 1);
+        let new = entries.join("com.tmog.taskmanager.desktop");
+        assert!(new.exists() && !old.exists());
+        assert_eq!(list(&paths).unwrap()[0].desktop_path, new);
+        assert_eq!(rename_launcher_entries(&paths), 0, "only once");
         let _ = fs::remove_dir_all(dir);
     }
 

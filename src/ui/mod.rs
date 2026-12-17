@@ -182,6 +182,7 @@ pub fn build_window(application: &adw::Application) {
     };
 
     register_desktop_entry(&paths);
+    install::rename_launcher_entries(&paths);
     gtk::Window::set_default_icon_name(crate::APP_ID);
     add_interface_icons();
 

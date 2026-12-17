@@ -11,7 +11,7 @@ packaged app store for AppImages, following the phases in [CLAUDE.md](CLAUDE.md)
 | 2. Index repo | Done, live at https://cmumby.github.io/outpost-index/index.json |
 | 3. Store UI | Done, committed |
 | 4. Updates | Done, committed |
-| 5. Ship it | Done. Releases at https://github.com/cmumby/outpost/releases (latest v0.7.0) |
+| 5. Ship it | Done. Releases at https://github.com/cmumby/outpost/releases (latest v0.7.1) |
 
 **Tested on this machine:** the AppImage's layout after the theme fix, the
 welcome screen, and **Move**, which put Outpost at `~/Applications/Outpost.AppImage`.
@@ -258,3 +258,11 @@ built-in TLS), `gio-unix` (needed to launch apps through their desktop entry),
   ones automatically. A second copy of an installed app isn't added; the row
   says why.
 - Rows without a store page keep their buttons lined up with the rest.
+
+### v0.7.1: Dock icons for every app
+- Some apps (TMOG, for one) showed their raw ID and no icon in the dock. Wayland
+  docks match a window to its launcher entry by the entry's file name, and Outpost
+  called every entry `outpost-<id>.desktop`. Entries are now named after the app's
+  own ID (`com.tmog.taskmanager.desktop`), and existing ones are renamed once at
+  startup. A name that belongs to something else (a system-wide app, or another
+  launcher entry) is never taken; those keep the `outpost-` name.

@@ -24,8 +24,8 @@ pub fn get(contents: &str, key: &str) -> Option<String> {
 /// and Outpost tags the entry with the app's id.
 ///
 /// `wm_class` is the app's original desktop file name. It's added as `StartupWMClass`
-/// when missing, so GNOME can still match the app's windows to this entry even though
-/// we install it under a different file name.
+/// when missing, so the app's windows still match this entry when it has to be
+/// saved under a different file name (`outpost-<id>.desktop`).
 pub fn rewrite(contents: &str, appimage: &Path, icon: &str, id: &str, wm_class: &str) -> String {
     let has_wm_class = get(contents, "StartupWMClass").is_some();
     let mut out = String::new();
